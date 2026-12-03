@@ -62,30 +62,83 @@ p_9=("5652392a000014330080")
 		PACKAGE_NAME="$1"
 		PACKAGE_DESC="$2"
 
-		if ! dpkg-query -W -f='${Status}' "$PACKAGE_NAME" 2>/dev/null | grep -q "ok installed"; then 
-			clear; echo; echo
-			echo " --> ⛔ ERROR: $PACKAGE_NAME is missing and is required for $PACKAGE_DESC."
+		if command -v "$PACKAGE_NAME" >/dev/null 2>&1; then
+			return 0
+		fi
+
+		local pkg_mgr=""
+		local pkg_cmd_display=""
+		if command -v apt-get >/dev/null 2>&1 || command -v apt >/dev/null 2>&1; then
+			pkg_mgr="apt"
+			pkg_cmd_display="apt update && apt install -y $PACKAGE_NAME"
+		elif command -v pacman >/dev/null 2>&1; then
+			pkg_mgr="pacman"
+			pkg_cmd_display="pacman -Sy $PACKAGE_NAME"
+		elif command -v dnf >/dev/null 2>&1; then
+			pkg_mgr="dnf"
+			pkg_cmd_display="dnf install -y $PACKAGE_NAME"
+		elif command -v zypper >/dev/null 2>&1; then
+			pkg_mgr="zypper"
+			pkg_cmd_display="zypper install -y $PACKAGE_NAME"
+		elif command -v apk >/dev/null 2>&1; then
+			pkg_mgr="apk"
+			pkg_cmd_display="apk add $PACKAGE_NAME"
+		fi
+
+		local SUDO=""
+		if [ "$EUID" -ne 0 ]; then
+			SUDO="sudo"
+		fi
+
+		clear; echo; echo
+		echo " --> ⛔ ERROR: $PACKAGE_NAME is missing and is required for $PACKAGE_DESC."
+		echo
+
+		if [ -z "$pkg_mgr" ]; then
+			echo " --> ⚠️ WARNING: No supported package manager detected. Please install $PACKAGE_NAME using your system's package manager and try again."
 			echo
-			read -p " --> Do you want to install $PACKAGE_NAME? This requires sudo privileges. (y/n) > " USER_REPLY
-			echo
-			if [ "$USER_REPLY" = "y" ]; then
-				echo " --> Installing $PACKAGE_NAME..."
-				sudo apt update
-				sudo apt install -y "$PACKAGE_NAME"
-				if ! dpkg-query -W -f='${Status}' "$PACKAGE_NAME" 2>/dev/null | grep -q "ok installed"; then
-					echo " --> ⛔ ERROR: Failed to install $PACKAGE_NAME. Please try installing it manually."
-					exit 0
-				else
-					echo " --> ✅ SUCCESS: $PACKAGE_NAME installed successfully. Now run the script again."
-					exit 0
-				fi
-			else
-				echo " --> ⚠️ WARNING: Please install $PACKAGE_NAME with:"
-				echo "     sudo apt install $PACKAGE_NAME"
-				echo "     and try again."
+			exit 1
+		fi
+
+		read -p " --> Do you want to install $PACKAGE_NAME?${SUDO:+ This requires sudo privileges.} (y/n) > " USER_REPLY
+		echo
+		if [[ "$USER_REPLY" =~ ^[Yy]$ ]]; then
+			if [ "$EUID" -ne 0 ] && ! command -v sudo >/dev/null 2>&1; then
+				echo " --> ⛔ ERROR: sudo is not installed. Please run as root or install sudo and try again."
 				echo
-				exit 0
+				exit 1
 			fi
+			echo " --> Installing $PACKAGE_NAME..."
+			case "$pkg_mgr" in
+				apt)
+					${SUDO:+$SUDO }apt update && ${SUDO:+$SUDO }apt install -y "$PACKAGE_NAME"
+					;;
+				pacman)
+					${SUDO:+$SUDO }pacman -Sy "$PACKAGE_NAME"
+					;;
+				dnf)
+					${SUDO:+$SUDO }dnf install -y "$PACKAGE_NAME"
+					;;
+				zypper)
+					${SUDO:+$SUDO }zypper install -y "$PACKAGE_NAME"
+					;;
+				apk)
+					${SUDO:+$SUDO }apk add "$PACKAGE_NAME"
+					;;
+			esac
+			if ! command -v "$PACKAGE_NAME" >/dev/null 2>&1; then
+				echo " --> ⛔ ERROR: Failed to install $PACKAGE_NAME. Please try installing it manually."
+				exit 1
+			else
+				echo " --> ✅ SUCCESS: $PACKAGE_NAME installed successfully."
+				sleep 1
+			fi
+		else
+			echo " --> ⚠️ WARNING: Please install $PACKAGE_NAME with:"
+			echo "     ${SUDO:+$SUDO }$pkg_cmd_display"
+			echo "     and try again."
+			echo
+			exit 1
 		fi
 	}
 
@@ -118,7 +171,6 @@ p_9=("5652392a000014330080")
 # ================================== User Interface ====================================================
 # ======================================================================================================
  
-	clear; sleep 0.5; echo; read -p " --> Please enter your sudo password properly: " pass
 	clear
 	sleep 0.5
 	echo "============================================================================================"
@@ -154,39 +206,58 @@ p_9=("5652392a000014330080")
 		apex="com.android.bt.apex"
 	fi
 
+	extract_from_apex() {
+		unzip -qj "in/$apex" "apex_payload.img" -d "tmp"
+		if [ "$EUID" -eq 0 ]; then
+			if ! mount -o ro "tmp/apex_payload.img" "tmp/mnt" 2>/dev/null; then
+				echo; echo " --> ⛔ ERROR: Failed to mount apex_payload.img."
+				echo
+				rm -rf tmp
+				exit 1
+			fi
+			cp "tmp/mnt/lib64/$library" "tmp"
+			cp "tmp/mnt/lib64/$library" "lib_stock"
+			umount "tmp/mnt" 2>/dev/null
+		else
+			if ! command -v sudo >/dev/null 2>&1; then
+				echo; echo " --> ⛔ ERROR: sudo is required to mount $apex. Please run as root or install sudo."
+				echo
+				rm -rf tmp
+				exit 1
+			fi
+			read -rsp " --> Please enter your sudo password to mount $apex: " pass
+			echo
+			if ! sudo -S <<< "$pass" mount -o ro "tmp/apex_payload.img" "tmp/mnt" 2>/dev/null; then
+				echo; echo " --> ⛔ ERROR: Failed to mount apex_payload.img. Check your sudo password."
+				echo
+				rm -rf tmp
+				exit 1
+			fi
+			cp "tmp/mnt/lib64/$library" "tmp"
+			cp "tmp/mnt/lib64/$library" "lib_stock"
+			sudo -S <<< "$pass" umount "tmp/mnt" 2>/dev/null
+		fi
+	}
+
 	if [[ "$choice" =~ ^[1-4]$ ]]; then
 		library="$bt_old"
-		mkdir -p "tmp/mnt"
-		if [[ -f "in/$apex" ]]; then
-			unzip -qj "in/$apex" "apex_payload.img" -d "tmp"
-			sudo -S <<< "$pass" mount -o ro "tmp/apex_payload.img" "tmp/mnt" 2>/dev/null
-			cp "tmp/mnt/lib64/$library" "tmp"; cp "tmp/mnt/lib64/$library" "lib_stock"
-			sudo -S <<< "$pass" umount "tmp/mnt" 2>/dev/null
-		elif [[ -f "in/$library" ]]; then
-			cp "in/$library" "tmp/$library"; cp "in/$library" "lib_stock"
-		else
-			echo; echo " --> ⛔ ERROR: Neither $apex nor $library found in the 'in' directory."
-			echo
-			exit 1
-		fi
 	elif [[ "$choice" =~ ^[5-9]$ ]]; then
 		library="$bt_new"
-		mkdir -p "tmp/mnt"
-		if [[ -f "in/$apex" ]]; then
-			unzip -qj "in/$apex" "apex_payload.img" -d "tmp"
-			sudo -S <<< "$pass" mount -o ro "tmp/apex_payload.img" "tmp/mnt" 2>/dev/null
-			cp "tmp/mnt/lib64/$library" "tmp"; cp "tmp/mnt/lib64/$library" "lib_stock"
-			sudo -S <<< "$pass" umount "tmp/mnt" 2>/dev/null
-		elif [[ -f "in/$library" ]]; then
-			cp "in/$library" "tmp/$library"; cp "in/$library" "lib_stock"
-		else
-			echo; echo " --> ⛔ ERROR: Neither $apex nor $library found in the 'in' directory."
-			echo
-			exit 1
-		fi
 	else
 		echo; echo " --> ⛔ ERROR: Invalid choice. Exiting."
 		echo
+		exit 1
+	fi
+
+	mkdir -p "tmp/mnt"
+	if [[ -f "in/$apex" ]]; then
+		extract_from_apex
+	elif [[ -f "in/$library" ]]; then
+		cp "in/$library" "tmp/$library"; cp "in/$library" "lib_stock"
+	else
+		echo; echo " --> ⛔ ERROR: Neither $apex nor $library found in the 'in' directory."
+		echo
+		rm -rf tmp
 		exit 1
 	fi
 	

@@ -3,7 +3,7 @@
 # ======================================================================
 #
 #  Duhan's Kitchen V3.0
-#  Bluetooth Library Patcher V3.7
+#  Bluetooth Library Patcher V3.9
 #
 #  Copyright (C) 2026 duhansysl
 #  Copyright (C) 2024 3arthur6
@@ -177,7 +177,7 @@ p_9=("5652392a000014330080")
 	echo 
 	echo "                               Welcome to Duhan's Kitchen                                   "
 	echo "        --------------------------------------------------------------------------          "
-	echo "                Bluetooth Library Patcher V3.8 - OneUI 1/2/3/4/5/6/7/8/9                    "
+	echo "                Bluetooth Library Patcher V3.9 - OneUI 1/2/3/4/5/6/7/8/9                    "
 	echo
 	echo "============================================================================================"
 	sleep 0.5
